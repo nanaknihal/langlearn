@@ -1,0 +1,16 @@
+{
+  "name": "langlearn",
+  "description": "Passive language learning inside Claude Code — occasionally weaves a language you're learning into normal technical responses, with spaced repetition and a tunable dose",
+  "version": "1.0.0",
+  "author": {
+    "name": "Nanak Nihal Singh Khalsa"
+  },
+  "license": "MIT",
+  "keywords": [
+    "language-learning",
+    "spaced-repetition",
+    "french",
+    "punjabi",
+    "hooks"
+  ]
+}

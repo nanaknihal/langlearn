@@ -1,0 +1,24 @@
+{
+  "enabled": true,
+  "languages": {
+    "french": {
+      "name": "French",
+      "aliases": ["fr"],
+      "percent": 15,
+      "level": "beginner"
+    },
+    "punjabi": {
+      "name": "Punjabi",
+      "aliases": ["pa", "pu", "pb"],
+      "percent": 0,
+      "level": "beginner",
+      "native_script": "Gurmukhi",
+      "script": "both",
+      "example": "ਸਭ ਕੁਝ ਠੀਕ ਹੈ (sabh kujh ṭhīk hai — everything is fine)"
+    }
+  },
+  "intensity": "light",
+  "cooldown_minutes": 10,
+  "max_per_day": 12,
+  "show_notice": true
+}

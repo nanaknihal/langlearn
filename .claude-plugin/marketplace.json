@@ -1,0 +1,18 @@
+{
+  "name": "langlearn",
+  "owner": {
+    "name": "Nanak Nihal Singh Khalsa"
+  },
+  "metadata": {
+    "description": "Passive language learning woven into Claude Code responses",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "langlearn",
+      "description": "Occasionally weaves a language you're learning into normal technical responses, with spaced repetition and a tunable dose. Configure with the /lang command.",
+      "source": "./",
+      "category": "productivity"
+    }
+  ]
+}

@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+# lang — tune the Claude Code language-learning layer.
+# Data lives in $LANGLEARN_HOME (default ~/.langlearn).
+set -euo pipefail
+
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HOME_DIR="${LANGLEARN_HOME:-$HOME/.langlearn}"
+CFG="$HOME_DIR/config.json"
+STATE="$HOME_DIR/.state.json"
+VOCAB="$HOME_DIR/vocab.tsv"
+
+command -v jq >/dev/null 2>&1 || { echo "lang: jq is required (brew install jq / apt install jq)" >&2; exit 1; }
+
+mkdir -p "$HOME_DIR"
+if [ ! -f "$CFG" ]; then
+  cp "$SELF_DIR/../config.default.json" "$CFG" 2>/dev/null \
+    || { echo "lang: cannot find config.default.json next to $SELF_DIR" >&2; exit 1; }
+  echo "initialized $CFG"
+fi
+[ -f "$VOCAB" ] || : > "$VOCAB"
+
+setcfg() { jq "$@" "$CFG" > "$CFG.tmp" && mv "$CFG.tmp" "$CFG"; }
+
+# Resolve a user-typed code (fr, french, French) to its canonical config key.
+norm_lang() {
+  local q="${1:-}"
+  [ -n "$q" ] || { echo ""; return; }
+  jq -r --arg q "$(printf '%s' "$q" | tr '[:upper:]' '[:lower:]')" '
+    (.languages // {}) as $L
+    | ([$L | to_entries[] | select(.key == $q)] | first).key
+      // ([$L | to_entries[] | select((.value.aliases // []) | index($q))] | first).key
+      // ([$L | to_entries[] | select((.value.name // "" | ascii_downcase) == $q)] | first).key
+      // ""' "$CFG"
+}
+
+need_lang() {
+  local l; l=$(norm_lang "${1:-}")
+  if [ -z "$l" ]; then
+    echo "lang: unknown language '${1:-}'. Configured: $(jq -r '(.languages // {}) | keys | join(", ")' "$CFG")" >&2
+    echo "add one with: lang add <code> <Name>" >&2
+    exit 1
+  fi
+  echo "$l"
+}
+
+usage() {
+  cat <<'EOF'
+lang — tune Claude Code language learning
+
+  lang [status]                     show current settings + today's stats
+  lang on | off                     enable / disable entirely
+
+  lang add <code> <Name> [Script]   teach it a new language (Script = non-Latin script name)
+  lang remove <code>                remove a language (vocabulary is kept)
+
+  lang set <code> <percent>         chance (0-100) a prompt gets that language
+  lang level <code> <beginner|intermediate|advanced>   vocabulary/grammar difficulty
+  lang intensity <light|medium|deep>  how much language per triggered turn
+  lang cooldown <minutes>           min gap between triggered turns
+  lang max <n>                      max triggered turns per day
+  lang notice <on|off>              show/hide the "sprinkle this turn" notice
+  lang script <code> <both|native|latin>   how to render a non-Latin script
+
+  lang vocab [code]                 list learned vocabulary
+  lang vocab-add <code> <word> <translit|-> <meaning>   log a word
+  lang quiz [n] [code]              print n random words to quiz yourself
+  lang quiz --answers [n] [code]    same, with meanings shown
+  lang stats                        vocab growth over time
+  lang export [code]                dump vocabulary as Anki-ready CSV
+
+Examples:
+  lang add es Spanish               # then: lang set es 20
+  lang add ja Japanese "Kanji/Kana" # non-Latin: adds transliteration to the format rule
+EOF
+}
+
+cmd="${1:-status}"
+case "$cmd" in
+  status)
+    echo "langlearn: $(jq -r 'if .enabled then "ENABLED" else "DISABLED" end' "$CFG")   [$HOME_DIR]"
+    jq -r '(.languages // {}) | to_entries[]
+           | "  \(.key + " " * (10 - (.key | length)))\(.value.percent // 0)% chance, \(.value.level // "beginner")"' "$CFG"
+    total=$(jq -r '[(.languages // {})[].percent // 0] | add // 0' "$CFG")
+    echo "  ── $total% of prompts trigger, $(( 100 - total ))% stay plain English"
+    jq -r '"  intensity: \(.intensity)   cooldown: \(.cooldown_minutes)m   max/day: \(.max_per_day)   notice: \(.show_notice)"' "$CFG"
+    if [ -f "$STATE" ] && [ "$(jq -r '.day // ""' "$STATE")" = "$(date +%F)" ]; then
+      echo "  today: $(jq -r '.count' "$STATE") triggered turn(s)"
+    else
+      echo "  today: 0 triggered turns"
+    fi
+    if [ -s "$VOCAB" ]; then
+      echo "  vocab: $(awk -F'\t' '{c[$2]++} END {n=0; for (k in c) {printf "%s%s %d", (n++ ? ", " : ""), k, c[k]}; print ""}' "$VOCAB")"
+    else
+      echo "  vocab: (empty — words get logged as you go)"
+    fi
+    ;;
+
+  on)  setcfg '.enabled = true';  echo "langlearn enabled" ;;
+  off) setcfg '.enabled = false'; echo "langlearn disabled" ;;
+
+  add)
+    code="${2:-}"; name="${3:-}"; script="${4:-}"
+    [ -n "$code" ] && [ -n "$name" ] || { echo "usage: lang add <code> <Name> [NativeScriptName]"; exit 1; }
+    key=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '_' | sed 's/_*$//')
+    existing=$(norm_lang "$code")
+    [ -z "$existing" ] || { echo "lang: '$existing' already configured"; exit 1; }
+    setcfg --arg key "$key" --arg code "$(printf '%s' "$code" | tr '[:upper:]' '[:lower:]')" \
+           --arg name "$name" --arg script "$script" \
+      '.languages[$key] = ({name: $name, aliases: [$code], percent: 0, level: "beginner"}
+        + (if $script == "" then {} else {native_script: $script, script: "both"} end))'
+    echo "added $name (code: $code). Turn it on with: lang set $code 15"
+    ;;
+
+  remove)
+    l=$(need_lang "${2:-}")
+    setcfg --arg l "$l" 'del(.languages[$l])'
+    echo "removed $l (its vocabulary is still in $VOCAB)"
+    ;;
+
+  set)
+    l=$(need_lang "${2:-}"); p="${3:-}"
+    [[ "$p" =~ ^[0-9]+$ ]] && [ "$p" -le 100 ] || { echo "percent must be 0-100"; exit 1; }
+    setcfg --arg l "$l" --argjson p "$p" '.languages[$l].percent = $p'
+    total=$(jq -r '[(.languages // {})[].percent // 0] | add // 0' "$CFG")
+    echo "$l: $p% chance per prompt (all languages total: $total%)"
+    [ "$total" -gt 100 ] && echo "warning: total exceeds 100% — languages later in the config will never fire" || true
+    ;;
+
+  level)
+    l=$(need_lang "${2:-}"); lv="${3:-}"
+    case "$lv" in
+      beginner|intermediate|advanced)
+        setcfg --arg l "$l" --arg lv "$lv" '.languages[$l].level = $lv'; echo "$l level: $lv" ;;
+      *) echo "usage: lang level <code> <beginner|intermediate|advanced>"; exit 1 ;;
+    esac
+    ;;
+
+  intensity)
+    case "${2:-}" in
+      light|medium|deep) setcfg --arg i "$2" '.intensity = $i'; echo "intensity: $2" ;;
+      *) echo "usage: lang intensity <light|medium|deep>"; exit 1 ;;
+    esac
+    ;;
+
+  cooldown)
+    [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "usage: lang cooldown <minutes>"; exit 1; }
+    setcfg --argjson n "$2" '.cooldown_minutes = $n'; echo "cooldown: $2 minutes"
+    ;;
+
+  max)
+    [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "usage: lang max <n>"; exit 1; }
+    setcfg --argjson n "$2" '.max_per_day = $n'; echo "max per day: $2"
+    ;;
+
+  notice)
+    case "${2:-}" in
+      on)  setcfg '.show_notice = true';  echo "notice on" ;;
+      off) setcfg '.show_notice = false'; echo "notice off" ;;
+      *) echo "usage: lang notice <on|off>"; exit 1 ;;
+    esac
+    ;;
+
+  script)
+    l=$(need_lang "${2:-}"); s="${3:-}"
+    ns=$(jq -r --arg l "$l" '.languages[$l].native_script // ""' "$CFG")
+    [ -n "$ns" ] || { echo "lang: $l has no non-Latin script configured (set one with: lang add)"; exit 1; }
+    case "$s" in
+      both|native|latin) setcfg --arg l "$l" --arg s "$s" '.languages[$l].script = $s'; echo "$l script: $s" ;;
+      *) echo "usage: lang script <code> <both|native|latin>"; exit 1 ;;
+    esac
+    ;;
+
+  vocab)
+    l=$(norm_lang "${2:-}")
+    if [ -n "$l" ]; then awk -F'\t' -v l="$l" '$2 == l {printf "%-24s %-20s %s\n", $3, $4, $5}' "$VOCAB"
+    else awk -F'\t' '{printf "%-10s %-24s %-20s %s\n", $2, $3, $4, $5}' "$VOCAB"; fi
+    ;;
+
+  vocab-add)
+    l=$(need_lang "${2:-}"); w="${3:-}"; t="${4:--}"; m="${5:-}"
+    [ -n "$w" ] && [ -n "$m" ] || { echo "usage: lang vocab-add <code> <word> <translit|-> <meaning>"; exit 1; }
+    if awk -F'\t' -v l="$l" -v w="$w" '$2 == l && $3 == w {found = 1} END {exit !found}' "$VOCAB" 2>/dev/null; then
+      echo "already logged: $w"; exit 0
+    fi
+    printf '%s\t%s\t%s\t%s\t%s\n' "$(date +%F)" "$l" "$w" "$t" "$m" >> "$VOCAB"
+    echo "logged: $w ($m)"
+    ;;
+
+  quiz)
+    shift
+    answers=false
+    [ "${1:-}" = "--answers" ] && { answers=true; shift; }
+    n="${1:-5}"; l=$(norm_lang "${2:-}")
+    src=$(if [ -n "$l" ]; then awk -F'\t' -v l="$l" '$2 == l' "$VOCAB"; else cat "$VOCAB"; fi)
+    [ -n "$src" ] || { echo "no vocabulary logged yet"; exit 0; }
+    echo "── quiz: what do these mean? ──"
+    if $answers; then
+      printf '%s\n' "$src" | shuf -n "$n" | awk -F'\t' '{printf "  %s (%s)  →  %s\n", $3, $4, $5}'
+    else
+      printf '%s\n' "$src" | shuf -n "$n" | awk -F'\t' '{printf "  %s (%s)\n", $3, $4}'
+      echo "(answers: lang quiz --answers $n ${2:-})"
+    fi
+    ;;
+
+  stats)
+    [ -s "$VOCAB" ] || { echo "no vocabulary logged yet"; exit 0; }
+    echo "vocab by language:"
+    awk -F'\t' '{c[$2]++} END {for (k in c) printf "  %-10s %d words\n", k, c[k]}' "$VOCAB"
+    echo "words added by date (last 10):"
+    awk -F'\t' '{c[$1]++} END {for (k in c) print "  " k ": " c[k]}' "$VOCAB" | sort | tail -10
+    ;;
+
+  export)
+    l=$(norm_lang "${2:-}")
+    if [ -n "$l" ]; then awk -F'\t' -v l="$l" '$2 == l {printf "\"%s\",\"%s\",\"%s\"\n", $3, $4, $5}' "$VOCAB"
+    else awk -F'\t' '{printf "\"%s\",\"%s\",\"%s\",\"%s\"\n", $3, $4, $5, $2}' "$VOCAB"; fi
+    ;;
+
+  -h|--help|help) usage ;;
+  *) usage; exit 1 ;;
+esac

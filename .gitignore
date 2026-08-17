@@ -1,0 +1,7 @@
+# Runtime data belongs in $LANGLEARN_HOME (~/.langlearn), never in the repo.
+config.json
+vocab.tsv
+.state.json
+*.log
+*.tmp
+*.bak-langlearn*
