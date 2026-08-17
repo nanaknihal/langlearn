@@ -13,7 +13,7 @@ SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOME_DIR="${LANGLEARN_HOME:-$HOME/.langlearn}"
 APP_DIR="$HOME_DIR/app"
 SETTINGS="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
-REPO="https://github.com/CHANGEME/langlearn.git"
+REPO="https://github.com/nanaknihal/langlearn.git"
 
 say()  { printf '  %s\n' "$*"; }
 die()  { printf 'error: %s\n' "$*" >&2; exit 1; }

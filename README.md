@@ -29,7 +29,7 @@ into later turns as spaced repetition.
 In Claude Code:
 
 ```
-/plugin marketplace add CHANGEME/langlearn
+/plugin marketplace add nanaknihal/langlearn
 /plugin install langlearn
 ```
 
@@ -45,7 +45,7 @@ Then tune it with the `/lang` command:
 ### As a shell install (gives you a real `lang` command)
 
 ```bash
-git clone https://github.com/CHANGEME/langlearn.git
+git clone https://github.com/nanaknihal/langlearn.git
 cd langlearn && ./install.sh
 ```
 
